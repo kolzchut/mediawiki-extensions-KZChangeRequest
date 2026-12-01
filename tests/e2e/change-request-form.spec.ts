@@ -126,6 +126,10 @@ test.describe( 'KZChangeRequest change-request form', () => {
 		const contactInputs = dialog.locator( 'input[type="text"], input[type="email"], input:not([type])' );
 		expect( await contactInputs.count(), 'name + email contact inputs' ).toBeGreaterThanOrEqual( 2 );
 
+		// Each contact input declares its purpose (WCAG 1.3.5).
+		await expect( dialog.locator( 'input[autocomplete="name"]' ), 'the name input says autocomplete="name"' ).toHaveCount( 1 );
+		await expect( dialog.locator( 'input[type="email"][autocomplete="email"]' ), 'the e-mail input says autocomplete="email"' ).toHaveCount( 1 );
+
 		expect( ownErrors, `KZChangeRequest page errors: ${ ownErrors.join( '; ' ) }` ).toHaveLength( 0 );
 	} );
 
