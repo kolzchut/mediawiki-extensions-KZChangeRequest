@@ -97,12 +97,16 @@
 				)
 		} );
 
+		// Declare each contact field's purpose, so a browser or an assistive
+		// tool can fill it in for readers who find typing hard (WCAG 1.3.5).
 		this.nameField = new OO.ui.TextInputWidget( {
+			autocomplete: 'name',
 			value: mw.config.get( 'wgUserName' ) || ''
 		} );
 
 		this.emailField = new OO.ui.TextInputWidget( {
 			type: 'email',
+			autocomplete: 'email',
 			validate: 'email',
 			value: mw.config.get( 'wgUserEmail' ) || ''
 		} );
