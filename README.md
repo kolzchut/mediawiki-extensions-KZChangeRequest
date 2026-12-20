@@ -36,6 +36,23 @@ answers the always-pass test secret with the hostname `example.com` and no
 `cData`, so the server accepts it there without those two checks. Anywhere
 else, and for a real secret, both are checked.
 
+### Rate limiting
+
+The API endpoint calls `pingLimiter( 'kzchangerequest' )` before it checks
+the Turnstile token. If `$wgRateLimits['kzchangerequest']` is unset, the
+extension seeds this default (`Hooks::DEFAULT_RATE_LIMITS`):
+
+| Key      | Limit       | Counted per                                    |
+|----------|-------------|------------------------------------------------|
+| `ip`     | 5 per hour  | address (anonymous and new users)              |
+| `subnet` | 15 per hour | IPv4 /24 or IPv6 /64 (anonymous and new users) |
+| `newbie` | 5 per hour  | new account                                    |
+| `user`   | 10 per hour | account                                        |
+
+There is no `anon` key on purpose. Core counts `anon` in one bucket shared by
+every anonymous user, so it would let a few requests from anyone lock the form
+for every reader.
+
 ### Jira Service Desk API Configuration
 
 The `KZChangeRequestJiraServiceDeskApi` option is an object with the following properties:

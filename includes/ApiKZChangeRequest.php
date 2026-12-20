@@ -45,6 +45,13 @@ class ApiKZChangeRequest extends ApiBase {
 		// solver) do not by themselves cap volume. A default limit is seeded in
 		// Hooks::onRegistration so this is active out of the box.
 		//
+		// The count is taken before the Turnstile check on purpose, so a request
+		// with a junk token uses up its sender's budget too. Counting only after
+		// Turnstile would leave junk requests unthrottled, each one costing a
+		// siteverify callout. The limits are per address and per subnet (no
+		// shared 'anon' bucket), so junk from one sender cannot lock anyone else
+		// out.
+		//
 		// pingLimiter() stores its counters in the main object cache. When that
 		// is CACHE_NONE the limiter cannot persist a count and (via WRStats over
 		// EmptyBagOStuff) fails *closed*, blocking every request — which would
