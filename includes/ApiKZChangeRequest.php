@@ -6,12 +6,12 @@ use Exception;
 use MediaWiki\Api\ApiBase;
 use MediaWiki\Json\FormatJson;
 use MediaWiki\Logger\LoggerFactory;
-use MediaWiki\MainConfigNames;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Sanitizer;
 use MediaWiki\Registration\ExtensionRegistry;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
+use Wikimedia\ObjectCache\EmptyBagOStuff;
 use Wikimedia\ParamValidator\ParamValidator;
 use Wikimedia\ParamValidator\TypeDef\StringDef;
 use WikiPage;
@@ -52,18 +52,23 @@ class ApiKZChangeRequest extends ApiBase {
 		// shared 'anon' bucket), so junk from one sender cannot lock anyone else
 		// out.
 		//
-		// pingLimiter() stores its counters in the main object cache. When that
-		// is CACHE_NONE the limiter cannot persist a count and (via WRStats over
-		// EmptyBagOStuff) fails *closed*, blocking every request — which would
-		// take the whole form offline. Skip the throttle in that case, but log
-		// loudly so a production cache outage is visible rather than silent.
-		// Turnstile still gates submissions regardless. Staging/prod run a Redis
-		// main cache, so the throttle is active there.
-		if ( $this->getConfig()->get( MainConfigNames::MainCacheType ) === CACHE_NONE ) {
+		// The limiter always runs. In MediaWiki 1.43 pingLimiter() keeps its
+		// counters in the MicroStash ($wgMicroStashType, through WRStats), not
+		// in the main object cache. So a CACHE_NONE $wgMainCacheType says
+		// nothing about whether the throttle works: dev runs exactly that, with
+		// a Redis MicroStash. An unusable MicroStash does not block anyone
+		// either. Over EmptyBagOStuff every count reads back as zero, so the
+		// limiter fails *open* and lets every request through. Turnstile still
+		// gates them. Running the limiter is therefore never worse than
+		// skipping it, so there is no skip. The warning makes the one case we
+		// can see from config visible. A configured store that is down also
+		// reads as zero, and this check cannot see that.
+		if ( MediaWikiServices::getInstance()->getMicroStash() instanceof EmptyBagOStuff ) {
 			$this->logger->warning(
-				'KZChangeRequest rate limiting is inactive: $wgMainCacheType is CACHE_NONE'
+				'KZChangeRequest rate limiting is inactive: the MicroStash ($wgMicroStashType) stores nothing'
 			);
-		} elseif ( $this->getUser()->pingLimiter( 'kzchangerequest' ) ) {
+		}
+		if ( $this->getUser()->pingLimiter( 'kzchangerequest' ) ) {
 			$this->dieWithError( 'apierror-ratelimited', 'ratelimited' );
 		}
 
