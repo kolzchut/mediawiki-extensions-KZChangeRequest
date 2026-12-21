@@ -21,6 +21,10 @@ import { test, expect, type Locator, type Page, type Response } from '@playwrigh
  *       operator declares that the wiki's Jira settings point at a local
  *       stand-in, and the submission must succeed. Never point a wiki that
  *       runs this spec at a real Jira: every run would send it a ticket.
+ *       The endpoint is rate limited per address before the token is read,
+ *       so once dev's hourly budget is spent the server answers
+ *       `ratelimited`; the spec then skips with a RATELIMITED reason rather
+ *       than fail (tests/README.md).
  *
  *     - A real sitekey (staging / prod): a headless/automated browser cannot
  *       pass Cloudflare's bot attestation, so no token is minted and the
@@ -188,6 +192,26 @@ test.describe( 'KZChangeRequest change-request form', () => {
 
 		const result = await response.json();
 		const errorCode = result.error ? result.error.code : undefined;
+
+		if ( errorCode === 'ratelimited' ) {
+			// The endpoint throttles before it reads the token, and every dev run
+			// posts from the same Docker-gateway address, so the sixth run in an
+			// hour lands here. The server never got as far as Turnstile or Jira, so
+			// neither was checked: report that as a skip with its cause instead of
+			// failing the Jira assertion below as if the PR under test broke it.
+			// The form must still turn the refusal into its error message.
+			await expect( dialog.locator( '.kzchangerequest-error' ) ).toBeVisible();
+			await expect( page.locator( '.kzchangerequest-success' ) ).toBeHidden();
+			expect( ownErrors, `KZChangeRequest page errors: ${ ownErrors.join( '; ' ) }` ).toHaveLength( 0 );
+			const reason = 'RATELIMITED: this address has spent its kzchangerequest budget ' +
+				'($wgRateLimits, 5 an hour per IP by default). The server refused the ' +
+				'request before checking the Turnstile token, so the captcha and Jira ' +
+				'steps were NOT tested. Rerun once the hour is up.';
+			test.info().annotations.push( { type: 'ratelimited', description: reason } );
+			console.warn( `KZChangeRequest e2e: ${ reason }` );
+			test.skip( true, reason );
+		}
+
 		expect( errorCode, 'the server accepts the test token on a development wiki' ).not.toBe( 'kzchangerequest-captcha-fail' );
 
 		if ( JIRA_STANDIN ) {
