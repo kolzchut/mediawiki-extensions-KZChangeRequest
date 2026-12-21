@@ -66,3 +66,27 @@ runs this suite automatically (it lives next to `playwright.config.ts`).
 
    - **No sitekey at all**: the widget never loads, and the spec skips (it
      never silently passes).
+
+## The rate limit on dev: a `ratelimited` answer skips, it does not fail
+
+The API counts each `action=kzchangerequest` call against
+`$wgRateLimits['kzchangerequest']` before it looks at the Turnstile token
+(5 an hour per address by default; see the main README's "Rate limiting").
+Each run of the test-key spec posts once, and on local dev every run comes
+from the host's single Docker-gateway address. So the sixth run in an hour,
+or sooner after manual form tests, gets `ratelimited`.
+
+The spec recognises that answer. It still checks that the form posted the
+token and shows its error, then **skips** the Turnstile test with a reason
+starting `RATELIMITED:` (printed in the run output and recorded as a
+`ratelimited` annotation in the HTML report). A skip means the captcha and
+Jira steps were not tested in that run. Rerun once the hour is up. A run
+with the budget left still asserts the full path.
+
+The other option, excluding dev's gateway address from the limit in a
+dev-only setting, was not taken. That setting would live in the site repo,
+not here, and it would hide the throttle from dev entirely. If the spec skips
+on every run, even after a quiet hour, the throttle itself is suspect: read
+the counters with
+`docker exec kz-main-redis redis-cli --scan --pattern 'global:limiter:kzchangerequest:*'`
+and `redis-cli get <key>`.
