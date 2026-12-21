@@ -53,6 +53,12 @@ There is no `anon` key on purpose. Core counts `anon` in one bucket shared by
 every anonymous user, so it would let a few requests from anyone lock the form
 for every reader.
 
+Core keeps the counts in the MicroStash (`$wgMicroStashType`), not in the
+main object cache, so the throttle works when `$wgMainCacheType` is
+`CACHE_NONE`. If the MicroStash stores nothing, every count reads as zero and
+the limiter lets every request through. The API then logs a warning on the
+`KZChangeRequest` channel.
+
 ### Jira Service Desk API Configuration
 
 The `KZChangeRequestJiraServiceDeskApi` option is an object with the following properties:
