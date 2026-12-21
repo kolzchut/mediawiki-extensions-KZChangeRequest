@@ -46,22 +46,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 8.3 is what production runs. 8.2 is the floor the full dev toolchain
-        # installs on. 8.1 is MediaWiki 1.43's own floor.
+        # 8.3 is what production runs, and the only version the full dev
+        # toolchain installs on: mediawiki/mediawiki-codesniffer 52.0.0
+        # requires PHP >= 8.3 (CloudflarePurge pins 51.0.1, whose floor is
+        # 8.2, so its matrix runs 8.2 in full; this one cannot). 8.2 is the
+        # next version up the line, and 8.1 is MediaWiki 1.43's own floor.
         #
-        # POLARITY: the flag names the REDUCED job and only that job sets it,
-        # so a future entry that forgets it gets the FULL job. GitHub coerces
-        # an absent key and `false` alike to 0, so only `== true` is safe.
+        # POLARITY: the flag names the REDUCED job and only those jobs set
+        # it, so a future entry that forgets it gets the FULL job. GitHub
+        # coerces an absent key and `false` alike to 0, so only `== true` is
+        # safe.
         include:
           - php: '8.3'
             note: ''
+          # 8.2 and 8.1 drop codesniffer (and minus-x, which needs 8.2 and
+          # checks nothing PHP-version-dependent) and run parallel-lint only,
+          # which parses every file with that version's parser - and the job
+          # name says so. No --ignore-platform-req anywhere: a green job
+          # earned by a toolchain this PHP cannot run would be a false answer.
           - php: '8.2'
-            note: ''
-          # mediawiki/mediawiki-codesniffer and mediawiki/minus-x require
-          # PHP >= 8.2, so 8.1 drops them and runs parallel-lint only - and
-          # says so in the job name. No --ignore-platform-req anywhere: a
-          # green job earned by a toolchain this PHP cannot run would be a
-          # false answer.
+            note: ' (lint only; no phpcs/minus-x)'
+            lint_only: true
           - php: '8.1'
             note: ' (lint only; no phpcs/minus-x)'
             lint_only: true
@@ -77,9 +82,9 @@ jobs:
           coverage: none
           tools: composer:v2
 
-      - name: Drop the dev tooling that requires PHP 8.2
+      - name: Drop the dev tooling that requires PHP 8.3
         if: matrix.lint_only == true
-        # A deny-list on purpose: a future dev dependency that also needs 8.2+
+        # A deny-list on purpose: a future dev dependency that also needs 8.3
         # turns this job red at install instead of silently shrinking it.
         run: >
           composer remove --dev --no-update --no-interaction
