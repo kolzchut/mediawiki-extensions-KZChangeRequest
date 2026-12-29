@@ -8,8 +8,10 @@ use MediaWiki\Extension\KZChangeRequest\ApiKZChangeRequest;
 use MediaWiki\Http\HttpRequestFactory;
 use MediaWikiIntegrationTestCase;
 use MWHttpRequest;
+use Psr\Log\LogLevel;
 use ReflectionMethod;
 use Status;
+use TestLogger;
 
 /**
  * @covers \MediaWiki\Extension\KZChangeRequest\ApiKZChangeRequest
@@ -167,6 +169,48 @@ class ValidateTurnstileTest extends MediaWikiIntegrationTestCase {
 			'error-codes' => [ 'invalid-input-response' ],
 		] ) );
 		$this->assertFalse( $this->callValidate( 'bad-token' ) );
+	}
+
+	/**
+	 * @dataProvider provideFailureLogLevels
+	 */
+	public function testFailureLogLevel(
+		string $expectedLevel, string $body, bool $httpOk = true, string $secret = 'se'
+	): void {
+		$this->overrideConfigValue( 'KZChangeRequestTurnstileSecretKey', $secret );
+		$this->stubSiteverify( $body, $httpOk );
+		$logger = new TestLogger( true );
+		$this->setLogger( 'KZChangeRequest', $logger );
+
+		$this->assertFalse( $this->callValidate( 'token' ) );
+		$this->assertSame( [ $expectedLevel ], array_column( $logger->getBuffer(), 0 ) );
+	}
+
+	public static function provideFailureLogLevels(): iterable {
+		$answer = static fn ( ...$codes ) => json_encode( [ 'success' => false, 'error-codes' => $codes ] );
+
+		// The visitor's token was rejected.
+		foreach ( [ 'missing-input-response', 'invalid-input-response', 'timeout-or-duplicate' ] as $code ) {
+			yield $code => [ LogLevel::WARNING, $answer( $code ) ];
+		}
+		yield 'two token codes' => [
+			LogLevel::WARNING, $answer( 'invalid-input-response', 'timeout-or-duplicate' )
+		];
+
+		// Our configuration or request, or Cloudflare's service.
+		foreach ( [
+			'missing-input-secret', 'invalid-input-secret', 'bad-request', 'internal-error', 'some-new-code'
+		] as $code ) {
+			yield $code => [ LogLevel::ERROR, $answer( $code ) ];
+		}
+		yield 'a token code beside another' => [
+			LogLevel::ERROR, $answer( 'invalid-input-response', 'internal-error' )
+		];
+		yield 'no code' => [ LogLevel::ERROR, $answer() ];
+		yield 'codes missing' => [ LogLevel::ERROR, '{"success":false}' ];
+		yield 'unparsable answer' => [ LogLevel::ERROR, '<html>' ];
+		yield 'request failed' => [ LogLevel::ERROR, '', false ];
+		yield 'no secret configured' => [ LogLevel::ERROR, '', true, '' ];
 	}
 
 	public function testTransportErrorFails(): void {

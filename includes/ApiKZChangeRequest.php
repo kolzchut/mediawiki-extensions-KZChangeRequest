@@ -10,6 +10,7 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Sanitizer;
 use MediaWiki\Registration\ExtensionRegistry;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use RuntimeException;
 use Wikimedia\ObjectCache\EmptyBagOStuff;
 use Wikimedia\ParamValidator\ParamValidator;
@@ -23,6 +24,18 @@ class ApiKZChangeRequest extends ApiBase {
 	 * @see https://developers.cloudflare.com/turnstile/troubleshooting/testing/
 	 */
 	public const TURNSTILE_TEST_SECRET = '1x0000000000000000000000000000000AA';
+
+	/**
+	 * The siteverify error codes that are about the visitor's token. Every
+	 * other code is about our request or Cloudflare's service.
+	 *
+	 * @see https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
+	 */
+	private const TURNSTILE_TOKEN_ERRORS = [
+		'missing-input-response',
+		'invalid-input-response',
+		'timeout-or-duplicate',
+	];
 
 	/** @var LoggerInterface */
 	private LoggerInterface $logger;
@@ -415,7 +428,7 @@ class ApiKZChangeRequest extends ApiBase {
 		$config = $this->getConfig();
 		$secret = $config->get( 'KZChangeRequestTurnstileSecretKey' );
 		if ( empty( $secret ) ) {
-			$this->logger->warning( "Missing KZChangeRequestTurnstileSecretKey configuration" );
+			$this->logger->error( "Missing KZChangeRequestTurnstileSecretKey configuration" );
 			return false;
 		}
 
@@ -454,9 +467,14 @@ class ApiKZChangeRequest extends ApiBase {
 			}
 
 			if ( empty( $result['success'] ) ) {
-				$this->logger->error(
+				$codes = (array)( $result['error-codes'] ?? [] );
+				// A rejected token is the check doing its job. Anything else,
+				// an unknown code or no code included, needs someone to look.
+				$isTokenError = $codes && !array_diff( $codes, self::TURNSTILE_TOKEN_ERRORS );
+				$this->logger->log(
+					$isTokenError ? LogLevel::WARNING : LogLevel::ERROR,
 					"Turnstile validation failed with error: {errorMsg}",
-					[ 'errorMsg' => implode( ',', (array)( $result['error-codes'] ?? [] ) ) ]
+					[ 'errorMsg' => implode( ',', $codes ) ]
 				);
 				return false;
 			}

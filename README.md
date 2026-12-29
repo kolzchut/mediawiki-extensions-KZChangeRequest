@@ -36,6 +36,10 @@ answers the always-pass test secret with the hostname `example.com` and no
 `cData`, so the server accepts it there without those two checks. Anywhere
 else, and for a real secret, both are checked.
 
+A token that Turnstile rejects is logged as a warning on the `KZChangeRequest`
+channel. A missing or invalid secret, a failed siteverify request, or any other
+answer that is not about the visitor's token is logged as an error.
+
 ### Rate limiting
 
 The API endpoint checks these limits. The extension seeds each name in
