@@ -7,37 +7,52 @@ use MediaWiki\Output\Hook\BeforePageDisplayHook;
 class Hooks implements BeforePageDisplayHook {
 
 	/**
-	 * Default $wgRateLimits['kzchangerequest'], seeded by onRegistration().
+	 * The names of the form's limits in $wgRateLimits. Each thing we count by
+	 * has a name of its own because pingLimiter() answers only whether a name
+	 * was refused, not which of its keys refused it, and the log has to say
+	 * which.
+	 */
+	public const LIMIT_ADDRESS = 'kzchangerequest';
+	public const LIMIT_ACCOUNT = 'kzchangerequest-account';
+	public const LIMIT_NETWORK = 'kzchangerequest-network';
+	public const LIMIT_OVERALL = 'kzchangerequest-overall';
+
+	/**
+	 * Default $wgRateLimits entries, seeded by onRegistration().
 	 *
-	 * Anonymous readers are counted per address ('ip') and per subnet
-	 * ('subnet': a /24 for IPv4, a /64 for IPv6, which one client can rotate
-	 * through). There is deliberately no 'anon' key: core counts 'anon' in one
-	 * bucket shared by every anonymous user, so three requests from anyone
-	 * would lock the form for all readers. The subnet limit is looser than the
-	 * per-address one because a /24 can hold many unrelated readers behind
-	 * carrier-grade NAT or an office.
-	 *
-	 * 'ip' and 'subnet' also apply to newly registered users; 'newbie' and
+	 * 'ip' and 'subnet' (a /24 for IPv4, a /64 for IPv6, which one client can
+	 * rotate through) count anonymous readers and newly registered users. The
+	 * network limit is looser than the address one because a /24 can hold many
+	 * unrelated readers behind carrier-grade NAT or an office. 'newbie' and
 	 * 'user' are per account.
+	 *
+	 * 'anon' is one bucket shared by every anonymous reader of a wiki, so when
+	 * it is full the form is closed to all of them. That is why it is high, and
+	 * why it has a name of its own: ApiKZChangeRequest counts it only for a
+	 * request that passed Turnstile. Never add an 'anon' key to the other
+	 * names, which are counted before that check.
 	 */
 	public const DEFAULT_RATE_LIMITS = [
-		'ip' => [ 5, 3600 ],
-		'subnet' => [ 15, 3600 ],
-		'newbie' => [ 5, 3600 ],
-		'user' => [ 10, 3600 ],
+		self::LIMIT_ADDRESS => [ 'ip' => [ 5, 3600 ] ],
+		self::LIMIT_ACCOUNT => [
+			'newbie' => [ 5, 3600 ],
+			'user' => [ 10, 3600 ],
+		],
+		self::LIMIT_NETWORK => [ 'subnet' => [ 30, 3600 ] ],
+		self::LIMIT_OVERALL => [ 'anon' => [ 100, 3600 ] ],
 	];
 
 	/**
-	 * Seed a conservative default rate limit for the change-request endpoint
+	 * Seed conservative default rate limits for the change-request endpoint
 	 * so the throttle is active out of the box. Operators can still override
-	 * $wgRateLimits['kzchangerequest'] in LocalSettings.
+	 * each name in $wgRateLimits in LocalSettings.
 	 *
 	 * Wired via the "callback" key in extension.json.
 	 */
 	public static function onRegistration(): void {
 		global $wgRateLimits;
-		if ( !isset( $wgRateLimits['kzchangerequest'] ) ) {
-			$wgRateLimits['kzchangerequest'] = self::DEFAULT_RATE_LIMITS;
+		foreach ( self::DEFAULT_RATE_LIMITS as $name => $limits ) {
+			$wgRateLimits[$name] ??= $limits;
 		}
 	}
 

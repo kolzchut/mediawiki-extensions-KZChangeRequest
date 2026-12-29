@@ -14,7 +14,7 @@ use Wikimedia\WRStats\BagOStuffStatsStore;
 use Wikimedia\WRStats\WRStatsFactory;
 
 /**
- * Runs the extension's default $wgRateLimits['kzchangerequest'] through core's
+ * Runs the extension's default $wgRateLimits entries through core's
  * RateLimiter, the same code pingLimiter() reaches.
  *
  * @covers \MediaWiki\Extension\KZChangeRequest\Hooks
@@ -22,18 +22,16 @@ use Wikimedia\WRStats\WRStatsFactory;
  */
 class DefaultRateLimitsTest extends MediaWikiIntegrationTestCase {
 
-	private const ACTION = 'kzchangerequest';
-
 	protected function setUp(): void {
 		parent::setUp();
 		$this->setMwGlobals( 'wgRateLimits', [] );
 	}
 
-	private function newLimiter( array $limits ): RateLimiter {
+	private function newLimiter(): RateLimiter {
 		$services = $this->getServiceContainer();
 		return new RateLimiter(
 			new ServiceOptions( RateLimiter::CONSTRUCTOR_OPTIONS, [
-				MainConfigNames::RateLimits => [ self::ACTION => $limits ],
+				MainConfigNames::RateLimits => Hooks::DEFAULT_RATE_LIMITS,
 				MainConfigNames::RateLimitsExcludedIPs => [],
 			] ),
 			new WRStatsFactory( new BagOStuffStatsStore( new HashBagOStuff() ) ),
@@ -53,14 +51,14 @@ class DefaultRateLimitsTest extends MediaWikiIntegrationTestCase {
 	}
 
 	/**
-	 * Submit $times requests from $ip.
+	 * Count $times requests from $ip against the limit $name.
 	 *
 	 * @return int How many of them the limiter let through
 	 */
-	private function submit( RateLimiter $limiter, string $ip, int $times ): int {
+	private function submit( RateLimiter $limiter, string $name, string $ip, int $times ): int {
 		$passed = 0;
 		for ( $i = 0; $i < $times; $i++ ) {
-			if ( !$limiter->limit( $this->anon( $ip ), self::ACTION ) ) {
+			if ( !$limiter->limit( $this->anon( $ip ), $name ) ) {
 				$passed++;
 			}
 		}
@@ -69,60 +67,78 @@ class DefaultRateLimitsTest extends MediaWikiIntegrationTestCase {
 
 	public function testRegistrationSeedsDefaults(): void {
 		Hooks::onRegistration();
-		$this->assertSame( Hooks::DEFAULT_RATE_LIMITS, $GLOBALS['wgRateLimits'][self::ACTION] );
+		$this->assertSame( Hooks::DEFAULT_RATE_LIMITS, $GLOBALS['wgRateLimits'] );
 	}
 
 	public function testRegistrationKeepsOperatorOverride(): void {
 		$override = [ 'ip' => [ 1, 60 ] ];
-		$this->setMwGlobals( 'wgRateLimits', [ self::ACTION => $override ] );
+		$this->setMwGlobals( 'wgRateLimits', [ Hooks::LIMIT_ADDRESS => $override ] );
 		Hooks::onRegistration();
-		$this->assertSame( $override, $GLOBALS['wgRateLimits'][self::ACTION] );
+		// Each name is seeded on its own, so the others still get their defaults.
+		$this->assertSame(
+			[ Hooks::LIMIT_ADDRESS => $override ] + Hooks::DEFAULT_RATE_LIMITS,
+			$GLOBALS['wgRateLimits']
+		);
 	}
 
-	public function testNoSharedAnonBucket(): void {
-		$this->assertArrayNotHasKey( 'anon', Hooks::DEFAULT_RATE_LIMITS );
+	public function testOnlyTheOverallLimitIsShared(): void {
+		// A shared bucket under a name counted before Turnstile would let junk
+		// requests close the form to every reader.
+		$shared = array_filter( Hooks::DEFAULT_RATE_LIMITS, static fn ( $limits ) => isset( $limits['anon'] ) );
+		$this->assertSame( [ Hooks::LIMIT_OVERALL ], array_keys( $shared ) );
+	}
+
+	public function testOverallLimitCountsAllAnonymousReadersTogether(): void {
+		$limiter = $this->newLimiter();
+		$overall = Hooks::DEFAULT_RATE_LIMITS[Hooks::LIMIT_OVERALL]['anon'][0];
+
+		$passed = 0;
+		for ( $i = 1; $i <= $overall + 3; $i++ ) {
+			$passed += $this->submit( $limiter, Hooks::LIMIT_OVERALL, "198.51.$i.1", 1 );
+		}
+		$this->assertSame( $overall, $passed );
 	}
 
 	public function testOneAddressDoesNotLimitAnother(): void {
-		$limiter = $this->newLimiter( Hooks::DEFAULT_RATE_LIMITS );
-		$perIp = Hooks::DEFAULT_RATE_LIMITS['ip'][0];
+		$limiter = $this->newLimiter();
+		$perIp = Hooks::DEFAULT_RATE_LIMITS[Hooks::LIMIT_ADDRESS]['ip'][0];
 
 		// Exhaust one reader's budget...
-		$this->assertSame( $perIp, $this->submit( $limiter, '192.0.2.10', $perIp + 1 ) );
+		$this->assertSame( $perIp, $this->submit( $limiter, Hooks::LIMIT_ADDRESS, '192.0.2.10', $perIp + 1 ) );
 		// ...readers elsewhere, in another subnet, are untouched.
-		$this->assertSame( $perIp, $this->submit( $limiter, '198.51.100.20', $perIp ) );
-		$this->assertSame( $perIp, $this->submit( $limiter, '2001:db8:1::1', $perIp ) );
+		$this->assertSame( $perIp, $this->submit( $limiter, Hooks::LIMIT_ADDRESS, '198.51.100.20', $perIp ) );
+		$this->assertSame( $perIp, $this->submit( $limiter, Hooks::LIMIT_ADDRESS, '2001:db8:1::1', $perIp ) );
 	}
 
 	public function testOneAddressIsLimited(): void {
-		$limiter = $this->newLimiter( Hooks::DEFAULT_RATE_LIMITS );
-		$perIp = Hooks::DEFAULT_RATE_LIMITS['ip'][0];
+		$limiter = $this->newLimiter();
+		$perIp = Hooks::DEFAULT_RATE_LIMITS[Hooks::LIMIT_ADDRESS]['ip'][0];
 
-		$this->assertSame( $perIp, $this->submit( $limiter, '192.0.2.10', $perIp + 3 ) );
+		$this->assertSame( $perIp, $this->submit( $limiter, Hooks::LIMIT_ADDRESS, '192.0.2.10', $perIp + 3 ) );
 	}
 
 	public function testOneIpv6SubnetIsLimited(): void {
-		$limiter = $this->newLimiter( Hooks::DEFAULT_RATE_LIMITS );
-		$perSubnet = Hooks::DEFAULT_RATE_LIMITS['subnet'][0];
+		$limiter = $this->newLimiter();
+		$perSubnet = Hooks::DEFAULT_RATE_LIMITS[Hooks::LIMIT_NETWORK]['subnet'][0];
 
 		// A client rotating through its /64, one request per address.
 		$passed = 0;
 		for ( $i = 1; $i <= $perSubnet + 3; $i++ ) {
-			$passed += $this->submit( $limiter, sprintf( '2001:db8:0:1::%x', $i ), 1 );
+			$passed += $this->submit( $limiter, Hooks::LIMIT_NETWORK, sprintf( '2001:db8:0:1::%x', $i ), 1 );
 		}
 		$this->assertSame( $perSubnet, $passed );
 
 		// The next /64 has its own budget.
-		$this->assertSame( 1, $this->submit( $limiter, '2001:db8:0:2::1', 1 ) );
+		$this->assertSame( 1, $this->submit( $limiter, Hooks::LIMIT_NETWORK, '2001:db8:0:2::1', 1 ) );
 	}
 
 	public function testOneIpv4SubnetIsLimited(): void {
-		$limiter = $this->newLimiter( Hooks::DEFAULT_RATE_LIMITS );
-		$perSubnet = Hooks::DEFAULT_RATE_LIMITS['subnet'][0];
+		$limiter = $this->newLimiter();
+		$perSubnet = Hooks::DEFAULT_RATE_LIMITS[Hooks::LIMIT_NETWORK]['subnet'][0];
 
 		$passed = 0;
 		for ( $i = 1; $i <= $perSubnet + 3; $i++ ) {
-			$passed += $this->submit( $limiter, "203.0.113.$i", 1 );
+			$passed += $this->submit( $limiter, Hooks::LIMIT_NETWORK, "203.0.113.$i", 1 );
 		}
 		$this->assertSame( $perSubnet, $passed );
 	}

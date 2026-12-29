@@ -70,7 +70,7 @@ runs this suite automatically (it lives next to `playwright.config.ts`).
 ## The rate limit on dev: a `ratelimited` answer skips, it does not fail
 
 The API counts each `action=kzchangerequest` call against
-`$wgRateLimits['kzchangerequest']` before it looks at the Turnstile token
+the per-sender limits in `$wgRateLimits` before it looks at the Turnstile token
 (5 an hour per address by default; see the main README's "Rate limiting").
 Each run of the test-key spec posts once, and on local dev every run comes
 from the host's single Docker-gateway address. So the sixth run in an hour,
@@ -88,5 +88,5 @@ dev-only setting, was not taken. That setting would live in the site repo,
 not here, and it would hide the throttle from dev entirely. If the spec skips
 on every run, even after a quiet hour, the throttle itself is suspect: read
 the counters with
-`docker exec kz-main-redis redis-cli --scan --pattern 'global:limiter:kzchangerequest:*'`
+`docker exec kz-main-redis redis-cli --scan --pattern '*limiter:kzchangerequest*'`
 and `redis-cli get <key>`.
