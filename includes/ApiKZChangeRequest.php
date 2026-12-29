@@ -10,6 +10,7 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\Sanitizer;
 use MediaWiki\Registration\ExtensionRegistry;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use RuntimeException;
 use Wikimedia\ObjectCache\EmptyBagOStuff;
 use Wikimedia\ParamValidator\ParamValidator;
@@ -23,6 +24,18 @@ class ApiKZChangeRequest extends ApiBase {
 	 * @see https://developers.cloudflare.com/turnstile/troubleshooting/testing/
 	 */
 	public const TURNSTILE_TEST_SECRET = '1x0000000000000000000000000000000AA';
+
+	/**
+	 * The siteverify error codes that are about the visitor's token. Every
+	 * other code is about our request or Cloudflare's service.
+	 *
+	 * @see https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
+	 */
+	private const TURNSTILE_TOKEN_ERRORS = [
+		'missing-input-response',
+		'invalid-input-response',
+		'timeout-or-duplicate',
+	];
 
 	/** @var LoggerInterface */
 	private LoggerInterface $logger;
@@ -48,9 +61,10 @@ class ApiKZChangeRequest extends ApiBase {
 		// The count is taken before the Turnstile check on purpose, so a request
 		// with a junk token uses up its sender's budget too. Counting only after
 		// Turnstile would leave junk requests unthrottled, each one costing a
-		// siteverify callout. The limits are per address and per subnet (no
-		// shared 'anon' bucket), so junk from one sender cannot lock anyone else
-		// out.
+		// siteverify callout. These limits are per address, account and network,
+		// so junk from one sender cannot lock everyone else out. The overall
+		// limit is shared by all anonymous readers, so it is counted further
+		// down, after Turnstile.
 		//
 		// The limiter always runs. In MediaWiki 1.43 pingLimiter() keeps its
 		// counters in the MicroStash ($wgMicroStashType, through WRStats), not
@@ -68,9 +82,11 @@ class ApiKZChangeRequest extends ApiBase {
 				'KZChangeRequest rate limiting is inactive: the MicroStash ($wgMicroStashType) stores nothing'
 			);
 		}
-		if ( $this->getUser()->pingLimiter( 'kzchangerequest' ) ) {
-			$this->dieWithError( 'apierror-ratelimited', 'ratelimited' );
-		}
+		$this->enforceRateLimits( [
+			'address' => Hooks::LIMIT_ADDRESS,
+			'account' => Hooks::LIMIT_ACCOUNT,
+			'network' => Hooks::LIMIT_NETWORK,
+		] );
 
 		// Validate the Cloudflare Turnstile token
 		if ( !$this->validateTurnstile( $params['cf-turnstile-response'] ) ) {
@@ -85,6 +101,10 @@ class ApiKZChangeRequest extends ApiBase {
 			$this->dieWithError( 'kzchangerequest-invalid-page' );
 		}
 
+		// Counted last, so that only a request about to open a ticket uses up
+		// the budget all anonymous readers share.
+		$this->enforceRateLimits( [ 'overall' => Hooks::LIMIT_OVERALL ] );
+
 		try {
 			// Create Jira ticket
 			$this->createJiraTicket( $params, $page );
@@ -96,6 +116,37 @@ class ApiKZChangeRequest extends ApiBase {
 				'articleId' => $params['articleId']
 			] );
 			$this->dieWithError( 'kzchangerequest-submission-error' );
+		}
+	}
+
+	/**
+	 * Count this request against the given limits, and refuse it if one of them
+	 * is used up.
+	 *
+	 * All limits are checked before any is counted, as core does for the keys
+	 * of a single limit. So a reader refused because of their network does not
+	 * also use up their own address's budget.
+	 *
+	 * A refusal logs one warning that names the limit. Alerts read the 'limit'
+	 * context value (kolzchut/kz-mediawiki-main#460), so do not rename the keys
+	 * without changing them. Log nothing about the sender or the request here.
+	 *
+	 * @param array<string,string> $limits Names in $wgRateLimits, keyed by what
+	 *  the log calls them
+	 */
+	private function enforceRateLimits( array $limits ): void {
+		$user = $this->getUser();
+		// An increment of 0 checks a limit without counting.
+		foreach ( [ 0, 1 ] as $incrBy ) {
+			foreach ( $limits as $limit => $name ) {
+				if ( $user->pingLimiter( $name, $incrBy ) ) {
+					$this->logger->warning(
+						'Change request refused by the {limit} rate limit',
+						[ 'limit' => $limit ]
+					);
+					$this->dieWithError( 'apierror-ratelimited', 'ratelimited' );
+				}
+			}
 		}
 	}
 
@@ -377,7 +428,7 @@ class ApiKZChangeRequest extends ApiBase {
 		$config = $this->getConfig();
 		$secret = $config->get( 'KZChangeRequestTurnstileSecretKey' );
 		if ( empty( $secret ) ) {
-			$this->logger->warning( "Missing KZChangeRequestTurnstileSecretKey configuration" );
+			$this->logger->error( "Missing KZChangeRequestTurnstileSecretKey configuration" );
 			return false;
 		}
 
@@ -416,9 +467,14 @@ class ApiKZChangeRequest extends ApiBase {
 			}
 
 			if ( empty( $result['success'] ) ) {
-				$this->logger->error(
+				$codes = (array)( $result['error-codes'] ?? [] );
+				// A rejected token is the check doing its job. Anything else,
+				// an unknown code or no code included, needs someone to look.
+				$isTokenError = $codes && !array_diff( $codes, self::TURNSTILE_TOKEN_ERRORS );
+				$this->logger->log(
+					$isTokenError ? LogLevel::WARNING : LogLevel::ERROR,
 					"Turnstile validation failed with error: {errorMsg}",
-					[ 'errorMsg' => implode( ',', (array)( $result['error-codes'] ?? [] ) ) ]
+					[ 'errorMsg' => implode( ',', $codes ) ]
 				);
 				return false;
 			}

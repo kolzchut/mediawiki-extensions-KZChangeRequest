@@ -27,7 +27,7 @@ class ApiRateLimitStoreTest extends ApiTestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		$this->overrideConfigValues( [
-			MainConfigNames::RateLimits => [ 'kzchangerequest' => Hooks::DEFAULT_RATE_LIMITS ],
+			MainConfigNames::RateLimits => Hooks::DEFAULT_RATE_LIMITS,
 			MainConfigNames::RateLimitsExcludedIPs => [],
 			'KZChangeRequestTurnstileSecretKey' => '',
 		] );
@@ -70,7 +70,7 @@ class ApiRateLimitStoreTest extends ApiTestCase {
 	}
 
 	private function expectedThrottledRun(): array {
-		$perIp = Hooks::DEFAULT_RATE_LIMITS['ip'][0];
+		$perIp = Hooks::DEFAULT_RATE_LIMITS[Hooks::LIMIT_ADDRESS]['ip'][0];
 		return array_merge(
 			array_fill( 0, $perIp, 'kzchangerequest-captcha-fail' ),
 			[ 'apierror-ratelimited', 'apierror-ratelimited' ]
@@ -108,7 +108,7 @@ class ApiRateLimitStoreTest extends ApiTestCase {
 			MainConfigNames::MicroStashType => CACHE_NONE,
 		] );
 
-		$times = Hooks::DEFAULT_RATE_LIMITS['ip'][0] + 2;
+		$times = Hooks::DEFAULT_RATE_LIMITS[Hooks::LIMIT_ADDRESS]['ip'][0] + 2;
 		$this->assertSame(
 			array_fill( 0, $times, 'kzchangerequest-captcha-fail' ),
 			$this->submit( $times )

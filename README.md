@@ -36,22 +36,34 @@ answers the always-pass test secret with the hostname `example.com` and no
 `cData`, so the server accepts it there without those two checks. Anywhere
 else, and for a real secret, both are checked.
 
+A token that Turnstile rejects is logged as a warning on the `KZChangeRequest`
+channel. A missing or invalid secret, a failed siteverify request, or any other
+answer that is not about the visitor's token is logged as an error.
+
 ### Rate limiting
 
-The API endpoint calls `pingLimiter( 'kzchangerequest' )` before it checks
-the Turnstile token. If `$wgRateLimits['kzchangerequest']` is unset, the
-extension seeds this default (`Hooks::DEFAULT_RATE_LIMITS`):
+The API endpoint checks these limits. The extension seeds each name in
+`$wgRateLimits` that is not already set (`Hooks::DEFAULT_RATE_LIMITS`):
 
-| Key      | Limit       | Counted per                                    |
-|----------|-------------|------------------------------------------------|
-| `ip`     | 5 per hour  | address (anonymous and new users)              |
-| `subnet` | 15 per hour | IPv4 /24 or IPv6 /64 (anonymous and new users) |
-| `newbie` | 5 per hour  | new account                                    |
-| `user`   | 10 per hour | account                                        |
+| Name in `$wgRateLimits`   | Key      | Limit        | Counted per                                    | In the log |
+|---------------------------|----------|--------------|------------------------------------------------|------------|
+| `kzchangerequest`         | `ip`     | 5 per hour   | address (anonymous and new users)              | `address`  |
+| `kzchangerequest-account` | `newbie` | 5 per hour   | new account                                    | `account`  |
+| `kzchangerequest-account` | `user`   | 10 per hour  | account                                        | `account`  |
+| `kzchangerequest-network` | `subnet` | 30 per hour  | IPv4 /24 or IPv6 /64 (anonymous and new users) | `network`  |
+| `kzchangerequest-overall` | `anon`   | 100 per hour | wiki: all anonymous users together             | `overall`  |
 
-There is no `anon` key on purpose. Core counts `anon` in one bucket shared by
-every anonymous user, so it would let a few requests from anyone lock the form
-for every reader.
+The first three names are counted before the Turnstile check, so that requests
+with a bad token are throttled too. The overall limit is counted only for a
+request that passed Turnstile and is about to open a ticket. When it is full
+the form is closed to every anonymous reader of that wiki, so requests that
+fail the check must not be able to fill it. For the same reason, do not add an
+`anon` key to the other names.
+
+A refused request logs one warning on the `KZChangeRequest` channel, with the
+limit that refused it in the `limit` context value. It logs nothing about the
+sender or the request. Each limit has its own name because `pingLimiter()` does
+not say which key of a name refused a request.
 
 Core keeps the counts in the MicroStash (`$wgMicroStashType`), not in the
 main object cache, so the throttle works when `$wgMainCacheType` is
